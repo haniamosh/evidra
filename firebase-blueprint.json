@@ -1,0 +1,387 @@
+{
+  "entities": {
+    "StudyConfig": {
+      "title": "StudyConfig",
+      "description": "Shared study settings, participating psychiatric clinic sites, and CGI-BP binary cutoff.",
+      "type": "object",
+      "properties": {
+        "studyTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display title of the research study."
+        },
+        "defaultSite": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Default site code for new interviews."
+        },
+        "cgiCutoff": {
+          "type": "number",
+          "enum": [2, 3],
+          "description": "CGI-BP binary controlled cutoff threshold (<=2 or <=3)."
+        },
+        "sites": {
+          "type": "array",
+          "description": "Bounded list (max 20) of participating clinic site definitions."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["studyTitle", "defaultSite", "cgiCutoff", "sites", "updatedBy", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private researcher account profile and local clinic preferences (PII-isolated).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "defaultInterviewer": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "defaultSite": {
+          "type": "string",
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "defaultInterviewer", "defaultSite", "createdAt", "updatedAt"]
+    },
+    "TeamInvite": {
+      "title": "TeamInvite",
+      "description": "PI-issued Google email invitation granting immediate researcher access upon sign-in.",
+      "type": "object",
+      "properties": {
+        "study_id": {
+          "type": "string",
+          "enum": ["bd-control-jordan"]
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["researcher", "pi"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "invitedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["study_id", "email", "role", "note", "invitedBy", "createdAt"]
+    },
+    "ResearcherMember": {
+      "title": "ResearcherMember",
+      "description": "Master RBAC membership record controlling access to shared clinical data.",
+      "type": "object",
+      "properties": {
+        "study_id": {
+          "type": "string",
+          "enum": ["bd-control-jordan"]
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "role": {
+          "type": "string",
+          "enum": ["pi", "researcher"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["approved", "pending", "revoked"]
+        },
+        "inviteId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["study_id", "uid", "displayName", "contactEmail", "role", "status", "inviteId", "createdAt", "updatedAt"]
+    },
+    "ParticipantRecord": {
+      "title": "ParticipantRecord",
+      "description": "De-identified clinical interview record for a Bipolar Disorder study participant (zero street address PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "study_id": {
+          "type": "string",
+          "enum": ["bd-control-jordan"]
+        },
+        "pt_id": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "study_phase": {
+          "type": "string",
+          "enum": ["main", "pilot"]
+        },
+        "site_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "completed"]
+        },
+        "interviewer": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "interview_date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "interview_time": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "gate": {
+          "type": "object",
+          "description": "Gate 0 eligibility criteria and IRB-JUH consent response."
+        },
+        "demographics": {
+          "type": "object",
+          "description": "Section 1 de-identified demographic and socioeconomic variables."
+        },
+        "clinical": {
+          "type": "object",
+          "description": "Section 2 Bipolar Disorder timeline, medications, psychiatric history, and lifestyle."
+        },
+        "comorbidities": {
+          "type": "object",
+          "description": "Section 3 core chronic conditions and extended comorbidity checklist."
+        },
+        "psychosocial": {
+          "type": "object",
+          "description": "Section 4 perceived family support and psychosocial stressors."
+        },
+        "scales": {
+          "type": "object",
+          "description": "Sections 5-7 validated instruments: CGI-BP, MMAS-8, and 56-item QoL.BD."
+        }
+      },
+      "required": [
+        "id",
+        "study_id",
+        "pt_id",
+        "study_phase",
+        "site_code",
+        "status",
+        "interviewer",
+        "interview_date",
+        "interview_time",
+        "createdBy",
+        "updatedBy",
+        "createdAt",
+        "updatedAt",
+        "gate",
+        "demographics",
+        "clinical",
+        "comorbidities",
+        "psychosocial",
+        "scales"
+      ]
+    },
+    "ParticipantPii": {
+      "title": "ParticipantPii",
+      "description": "Isolated optional administrative street address stored separately from clinical study data.",
+      "type": "object",
+      "properties": {
+        "pii_address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pii_address", "ownerId", "updatedAt"]
+    },
+    "StrobeLog": {
+      "title": "StrobeLog",
+      "description": "Append-only STROBE outpatient screening flow event.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "study_id": {
+          "type": "string",
+          "enum": ["bd-control-jordan"]
+        },
+        "site_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9_\\-]+$"
+        },
+        "interviewer": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "consented",
+            "refused",
+            "excl_age",
+            "excl_psychosis",
+            "excl_cognitive",
+            "excl_lang",
+            "excl_not_bd"
+          ]
+        },
+        "loggedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "study_id", "site_code", "interviewer", "outcome", "loggedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/study_config/{configId}": {
+      "schema": { "$ref": "#/entities/StudyConfig" },
+      "description": "Singleton study configuration document ('default') containing clinic sites and CGI-BP cutoff."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private researcher profile and personal preferences (owner or PI read-only)."
+    },
+    "/team_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/TeamInvite" },
+      "description": "Pre-approved colleague email invitations managed by the PI."
+    },
+    "/researchers/{userId}": {
+      "schema": { "$ref": "#/entities/ResearcherMember" },
+      "description": "Master RBAC membership documents governing approved study team access."
+    },
+    "/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/ParticipantRecord" },
+      "description": "Shared de-identified clinical participant records synced across approved researchers."
+    },
+    "/participants/{participantId}/private_pii/{piiDocId}": {
+      "schema": { "$ref": "#/entities/ParticipantPii" },
+      "description": "PII-isolated optional administrative street address accessible only to the collecting researcher or PI."
+    },
+    "/strobe_logs/{logId}": {
+      "schema": { "$ref": "#/entities/StrobeLog" },
+      "description": "Shared STROBE outpatient screening logs for response and eligibility rate tracking."
+    }
+  }
+}

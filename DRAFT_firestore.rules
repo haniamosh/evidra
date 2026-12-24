@@ -1,0 +1,485 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // GLOBAL SAFETY NET (DEFAULT DENY)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PHASE 3: HARDENED GLOBAL PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidCode(code) {
+      return code is string && code.size() >= 1 && code.size() <= 16 && code.matches('^[A-Z0-9_-]+$');
+    }
+
+    function isValidPtId(ptId) {
+      return ptId is string && ptId.size() >= 2 && ptId.size() <= 32 && ptId.matches('^[A-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Bootstrapped PI (noobyesnoob@gmail.com with verified email) OR approved PI in /researchers
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email.lower() == 'noobyesnoob@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/researchers/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/researchers/$(request.auth.uid)).data.role == 'pi' &&
+          get(/databases/$(database)/documents/researchers/$(request.auth.uid)).data.status == 'approved'
+        )
+      );
+    }
+
+    // Master Gate: Approved member of the research team (synchronous revocation)
+    function isApprovedMember() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/researchers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/researchers/$(request.auth.uid)).data.status == 'approved'
+      );
+    }
+
+    function hasValidInviteForRole(inviteId, requestedRole) {
+      return isValidId(inviteId) &&
+        exists(/databases/$(database)/documents/team_invites/$(inviteId)) &&
+        get(/databases/$(database)/documents/team_invites/$(inviteId)).data.email.lower() == request.auth.token.email.lower() &&
+        get(/databases/$(database)/documents/team_invites/$(inviteId)).data.role == requestedRole;
+    }
+
+    // Bounded string list helper (Pillar 5: size cap + first-element type check)
+    function isValidStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // Helper for scalar string-or-number clinical values (prevents oversized strings)
+    function isSmallScalar(val, maxStr) {
+      return (val is string && val.size() <= maxStr) || (val is number);
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (PILLAR 2: ANTI-UPDATE-GAP)
+    // =========================================================================
+
+    function isValidStudyConfig(data) {
+      return data.keys().hasAll(['studyTitle', 'defaultSite', 'cgiCutoff', 'sites', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['studyTitle', 'defaultSite', 'cgiCutoff', 'sites', 'updatedBy', 'updatedAt']) &&
+        data.studyTitle is string && data.studyTitle.size() >= 1 && data.studyTitle.size() <= 120 &&
+        isValidCode(data.defaultSite) &&
+        (data.cgiCutoff == 2 || data.cgiCutoff == 3) &&
+        data.sites is list && data.sites.size() >= 1 && data.sites.size() <= 20 &&
+        data.sites[0] is map &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'defaultInterviewer', 'defaultSite', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'defaultInterviewer', 'defaultSite', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.defaultInterviewer is string && data.defaultInterviewer.size() <= 100 &&
+        isValidCode(data.defaultSite) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTeamInvite(data) {
+      return data.keys().hasAll(['study_id', 'email', 'role', 'note', 'invitedBy', 'createdAt']) &&
+        data.keys().hasOnly(['study_id', 'email', 'role', 'note', 'invitedBy', 'createdAt']) &&
+        data.study_id == 'bd-control-jordan' &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (data.role == 'researcher' || data.role == 'pi') &&
+        data.note is string && data.note.size() <= 120 &&
+        isValidId(data.invitedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidResearcher(data) {
+      return data.keys().hasAll(['study_id', 'uid', 'displayName', 'contactEmail', 'role', 'status', 'inviteId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['study_id', 'uid', 'displayName', 'contactEmail', 'role', 'status', 'inviteId', 'createdAt', 'updatedAt']) &&
+        data.study_id == 'bd-control-jordan' &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 200 &&
+        (data.role == 'pi' || data.role == 'researcher') &&
+        (data.status == 'approved' || data.status == 'pending' || data.status == 'revoked') &&
+        data.inviteId is string && data.inviteId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGateMap(g) {
+      return g is map && g.size() == 8 &&
+        g.inc_age18 is bool &&
+        g.inc_bd_confirmed is bool &&
+        g.inc_clinic is bool &&
+        g.inc_capacity is bool &&
+        g.exc_no_psychosis is bool &&
+        g.exc_no_cognitive is bool &&
+        g.exc_lang_ok is bool &&
+        g.consent_agreed is string && g.consent_agreed.size() <= 10;
+    }
+
+    function isValidDemographicsMap(d) {
+      return d is map && d.size() == 19 &&
+        !('pii_address' in d) &&
+        d.city is string && d.city.size() <= 80 &&
+        d.current_job is string && d.current_job.size() <= 120 &&
+        isSmallScalar(d.age, 12) &&
+        isSmallScalar(d.children_u18, 12);
+    }
+
+    function isValidClinicalMap(c) {
+      return c is map && c.size() == 36 &&
+        !('pii_address' in c) &&
+        isValidStringList(c.meds_list, 15) &&
+        isValidStringList(c.side_effects_tags, 15) &&
+        c.relatives is list && c.relatives.size() <= 5 &&
+        (c.relatives.size() == 0 || c.relatives[0] is map) &&
+        c.side_effects_text is string && c.side_effects_text.size() <= 300 &&
+        c.female_parity is string && c.female_parity.size() <= 40 &&
+        isSmallScalar(c.age_first_symptoms, 12) &&
+        isSmallScalar(c.age_first_pres, 12) &&
+        isSmallScalar(c.age_diagnosis, 12) &&
+        isSmallScalar(c.age_first_tx, 12);
+    }
+
+    function isValidComorbiditiesMap(cm) {
+      return cm is map && cm.size() == 3 &&
+        cm.core_comorb is map && cm.core_comorb.size() <= 10 &&
+        cm.other_chronic_text is string && cm.other_chronic_text.size() <= 300 &&
+        isValidStringList(cm.ext_comorb, 35);
+    }
+
+    function isValidPsychosocialMap(p) {
+      return p is map && p.size() == 5 &&
+        p.stressful_events_spec is string && p.stressful_events_spec.size() <= 300;
+    }
+
+    function isValidScalesMap(s) {
+      return s is map && s.size() == 10 &&
+        (s.mmas_mode == 'guided' || s.mmas_mode == 'direct') &&
+        isSmallScalar(s.mmas_direct_score, 12) &&
+        s.mmas_items is map && s.mmas_items.size() <= 10 &&
+        s.qol_items is map && s.qol_items.size() <= 60;
+    }
+
+    function isValidParticipant(data) {
+      return data.size() == 19 &&
+        data.keys().hasOnly([
+          'id', 'study_id', 'pt_id', 'study_phase', 'site_code', 'status',
+          'interviewer', 'interview_date', 'interview_time',
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt',
+          'gate', 'demographics', 'clinical', 'comorbidities', 'psychosocial', 'scales'
+        ]) &&
+        isValidId(data.id) &&
+        data.study_id == 'bd-control-jordan' &&
+        isValidPtId(data.pt_id) &&
+        (data.study_phase == 'main' || data.study_phase == 'pilot') &&
+        isValidCode(data.site_code) &&
+        (data.status == 'draft' || data.status == 'completed') &&
+        data.interviewer is string && data.interviewer.size() <= 100 &&
+        data.interview_date is string && data.interview_date.size() <= 20 &&
+        data.interview_time is string && data.interview_time.size() <= 20 &&
+        isValidId(data.createdBy) &&
+        isValidId(data.updatedBy) &&
+        data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        isValidGateMap(data.gate) &&
+        isValidDemographicsMap(data.demographics) &&
+        isValidClinicalMap(data.clinical) &&
+        isValidComorbiditiesMap(data.comorbidities) &&
+        isValidPsychosocialMap(data.psychosocial) &&
+        isValidScalesMap(data.scales);
+    }
+
+    function isValidParticipantPii(data) {
+      return data.keys().hasAll(['pii_address', 'ownerId', 'updatedAt']) &&
+        data.keys().hasOnly(['pii_address', 'ownerId', 'updatedAt']) &&
+        data.pii_address is string && data.pii_address.size() <= 300 &&
+        isValidId(data.ownerId) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStrobeLog(data) {
+      return data.keys().hasAll(['id', 'study_id', 'site_code', 'interviewer', 'outcome', 'loggedBy', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'study_id', 'site_code', 'interviewer', 'outcome', 'loggedBy', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.study_id == 'bd-control-jordan' &&
+        isValidCode(data.site_code) &&
+        data.interviewer is string && data.interviewer.size() <= 100 &&
+        data.outcome in ['consented', 'refused', 'excl_age', 'excl_psychosis', 'excl_cognitive', 'excl_lang', 'excl_not_bd'] &&
+        isValidId(data.loggedBy) &&
+        data.loggedBy == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION RULES
+    // =========================================================================
+
+    // 1. Shared Study Configuration (Singleton: /study_config/default)
+    match /study_config/{configId} {
+      allow get: if isVerified() && isValidId(configId) && configId == 'default' && isApprovedMember();
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(configId) &&
+        configId == 'default' &&
+        isValidStudyConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+      allow update: if isVerified() &&
+        isValidId(configId) &&
+        configId == 'default' &&
+        isValidStudyConfig(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['studyTitle', 'defaultSite', 'cgiCutoff', 'sites', 'updatedBy', 'updatedAt']) &&
+        isAdmin();
+      allow delete: if false;
+    }
+
+    // 2. Private User Profiles (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().email.lower() == request.auth.token.email.lower() &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'defaultInterviewer', 'defaultSite', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 3. Team Invitations (PI-managed email allowlist)
+    match /team_invites/{inviteId} {
+      allow get: if isVerified() && isValidId(inviteId) && (
+        isAdmin() ||
+        existing().email.lower() == request.auth.token.email.lower()
+      );
+      allow list: if isAdmin() && existing().study_id == 'bd-control-jordan';
+      allow create: if isVerified() &&
+        isValidId(inviteId) &&
+        isValidTeamInvite(incoming()) &&
+        incoming().invitedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(inviteId) && isAdmin();
+    }
+
+    // 4. Research Team Membership (Master RBAC Source of Truth)
+    match /researchers/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && existing().study_id == 'bd-control-jordan';
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidResearcher(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Action A: PI/Admin creating or bootstrapping membership
+          isAdmin() ||
+          // Action B: Invited colleague self-activating with verified email invite
+          (
+            isOwner(userId) &&
+            incoming().contactEmail.lower() == request.auth.token.email.lower() &&
+            incoming().status == 'approved' &&
+            hasValidInviteForRole(incoming().inviteId, incoming().role)
+          ) ||
+          // Action C: Uninvited colleague requesting pending access
+          (
+            isOwner(userId) &&
+            incoming().contactEmail.lower() == request.auth.token.email.lower() &&
+            incoming().role == 'researcher' &&
+            incoming().status == 'pending' &&
+            incoming().inviteId == ''
+          )
+        );
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidResearcher(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().study_id == existing().study_id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action A: PI/Admin approving, revoking, or updating role
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'updatedAt'])
+          ) ||
+          // Action B: Member updating own displayName only
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().contactEmail == existing().contactEmail &&
+            incoming().inviteId == existing().inviteId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          ) ||
+          // Action C: Pending user activating after receiving a PI invite
+          (
+            isOwner(userId) &&
+            existing().status == 'pending' &&
+            incoming().status == 'approved' &&
+            incoming().contactEmail == existing().contactEmail &&
+            hasValidInviteForRole(incoming().inviteId, incoming().role) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'inviteId', 'updatedAt'])
+          )
+        );
+      allow delete: if isVerified() && isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    // 5. De-identified Clinical Participant Records
+    match /participants/{participantId} {
+      allow get: if isVerified() && isValidId(participantId) && existing().study_id == 'bd-control-jordan' && isApprovedMember();
+      allow list: if isApprovedMember() && existing().study_id == 'bd-control-jordan';
+      allow create: if isVerified() &&
+        isValidId(participantId) &&
+        isValidParticipant(incoming()) &&
+        incoming().id == participantId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isApprovedMember();
+      allow update: if isVerified() &&
+        isValidId(participantId) &&
+        isValidParticipant(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().study_id == existing().study_id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action A: PI/Admin override (can edit or reopen completed records)
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pt_id', 'study_phase', 'site_code', 'status', 'interviewer',
+              'interview_date', 'interview_time', 'updatedBy', 'updatedAt',
+              'gate', 'demographics', 'clinical', 'comorbidities', 'psychosocial', 'scales'
+            ])
+          ) ||
+          // Action B: Approved researcher editing or finalizing a DRAFT record (Terminal State Locking on 'completed')
+          (
+            existing().status == 'draft' &&
+            isApprovedMember() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pt_id', 'study_phase', 'site_code', 'status', 'interviewer',
+              'interview_date', 'interview_time', 'updatedBy', 'updatedAt',
+              'gate', 'demographics', 'clinical', 'comorbidities', 'psychosocial', 'scales'
+            ])
+          )
+        );
+      allow delete: if isVerified() && isValidId(participantId) && (
+        isAdmin() ||
+        (isApprovedMember() && existing().status == 'draft' && existing().createdBy == request.auth.uid)
+      );
+
+      // 6. PII-Isolated Street Address Subcollection (Master Gate + Owner/Admin Only)
+      match /private_pii/{piiDocId} {
+        allow get: if isVerified() &&
+          isValidId(participantId) &&
+          piiDocId == 'address' &&
+          isApprovedMember() &&
+          exists(/databases/$(database)/documents/participants/$(participantId)) && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/participants/$(participantId)).data.createdBy == request.auth.uid
+          );
+        allow list: if false;
+        allow create: if isVerified() &&
+          isValidId(participantId) &&
+          piiDocId == 'address' &&
+          isValidParticipantPii(incoming()) &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().updatedAt == request.time &&
+          isApprovedMember() &&
+          exists(/databases/$(database)/documents/participants/$(participantId)) && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/participants/$(participantId)).data.createdBy == request.auth.uid
+          );
+        allow update: if isVerified() &&
+          isValidId(participantId) &&
+          piiDocId == 'address' &&
+          isValidParticipantPii(incoming()) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['pii_address', 'updatedAt']) &&
+          isApprovedMember() &&
+          exists(/databases/$(database)/documents/participants/$(participantId)) && (
+            isAdmin() ||
+            (
+              get(/databases/$(database)/documents/participants/$(participantId)).data.createdBy == request.auth.uid &&
+              get(/databases/$(database)/documents/participants/$(participantId)).data.status == 'draft'
+            )
+          );
+        allow delete: if isVerified() &&
+          isValidId(participantId) &&
+          piiDocId == 'address' &&
+          exists(/databases/$(database)/documents/participants/$(participantId)) && (
+            isAdmin() ||
+            (
+              isApprovedMember() &&
+              get(/databases/$(database)/documents/participants/$(participantId)).data.createdBy == request.auth.uid &&
+              get(/databases/$(database)/documents/participants/$(participantId)).data.status == 'draft'
+            )
+          );
+      }
+    }
+
+    // 7. STROBE Screening Flow Logs (Append-only Audit Log)
+    match /strobe_logs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && existing().study_id == 'bd-control-jordan' && isApprovedMember();
+      allow list: if isApprovedMember() && existing().study_id == 'bd-control-jordan';
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidStrobeLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().createdAt == request.time &&
+        isApprovedMember();
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(logId) && isAdmin();
+    }
+  }
+}

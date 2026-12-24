@@ -1,0 +1,6 @@
+{
+  "name": "Degree of Control in Bipolar Patients",
+  "description": "Collaborative clinical research suite for tracking Degree of Control (CGI-BP), Medication Adherence (MMAS-8), Quality of Life (QoL.BD), and STROBE recruitment across psychiatric clinics with Cloud Firestore sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
