@@ -27,6 +27,7 @@ import {
   DEFAULT_SITES,
   DEFAULT_STUDY_TITLE,
   generateDemoDataset,
+  MAIN_INTERVIEWERS,
   STROBE_OUTCOMES,
   STUDY_ID,
 } from './clinicalData';
@@ -109,11 +110,17 @@ function BDControlApp() {
     message: string;
     onConfirm: () => void;
   } | null>(null);
+  const [leaveDraftModal, setLeaveDraftModal] = useState<{
+    targetTab: 'dashboard' | 'interview' | 'registry' | 'analytics' | 'sync';
+  } | null>(null);
+  const [leavingBusy, setLeavingBusy] = useState(false);
 
   // Refs for debounced cloud autosave without keystroke write storms
   const draftRef = useRef<ParticipantRecord | null>(null);
   const dirtyRef = useRef(false);
   const piiDirtyRef = useRef(false);
+  const draftPersistedRef = useRef(false);
+  const draftTouchedRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isAdmin = Boolean(
@@ -124,9 +131,16 @@ function BDControlApp() {
   );
   const isApproved = Boolean(isAdmin || member?.status === 'approved');
 
+  const savedDefaultInterviewer = profile?.defaultInterviewer || '';
+  const validDefaultInterviewer = (MAIN_INTERVIEWERS as readonly string[]).includes(
+    savedDefaultInterviewer
+  )
+    ? savedDefaultInterviewer
+    : '';
+
   const settings: StudySettings = {
     studyTitle,
-    defaultInterviewer: profile?.defaultInterviewer || user?.displayName || 'Research Interviewer',
+    defaultInterviewer: validDefaultInterviewer,
     defaultSite: profile?.defaultSite || 'JUH',
     cgiCutoff,
   };
@@ -359,7 +373,10 @@ function BDControlApp() {
 
     setIsSavingCloud(true);
     try {
-      if (shouldSaveMain) {
+      if (!draftPersistedRef.current) {
+        await createParticipantRecord(current, uid);
+        draftPersistedRef.current = true;
+      } else if (shouldSaveMain) {
         await updateParticipantRecord(current, uid);
       }
       if (shouldSavePii) {
@@ -425,19 +442,15 @@ function BDControlApp() {
       settings.defaultInterviewer,
       uid
     );
-    setIsSavingCloud(true);
-    try {
-      await createParticipantRecord(newRec, uid);
-      draftRef.current = newRec;
-      dirtyRef.current = false;
-      piiDirtyRef.current = false;
-      setActiveDraft(newRec);
-      setWizardStep(0);
-      setActiveTab('interview');
-      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
-    } finally {
-      setIsSavingCloud(false);
-    }
+    draftRef.current = newRec;
+    dirtyRef.current = false;
+    piiDirtyRef.current = false;
+    draftPersistedRef.current = false;
+    draftTouchedRef.current = false;
+    setActiveDraft(newRec);
+    setWizardStep(0);
+    setActiveTab('interview');
+    setLastSavedTime('');
   };
 
   const openExistingInterview = async (rec: ParticipantRecord) => {
@@ -450,12 +463,15 @@ function BDControlApp() {
     draftRef.current = hydrated;
     dirtyRef.current = false;
     piiDirtyRef.current = false;
+    draftPersistedRef.current = true;
+    draftTouchedRef.current = false;
     setActiveDraft(hydrated);
     setWizardStep(hydrated.consent_agreed === 'yes' ? 1 : 0);
     setActiveTab('interview');
   };
 
   const updateActiveDraft = (patch: Partial<ParticipantRecord>) => {
+    draftTouchedRef.current = true;
     setActiveDraft((prev) => {
       if (!prev) return prev;
       const updated: ParticipantRecord = {
@@ -497,17 +513,24 @@ function BDControlApp() {
     dirtyRef.current = false;
     setIsSavingCloud(true);
     try {
+      if (!draftPersistedRef.current) {
+        await createParticipantRecord(finalized, uid);
+        draftPersistedRef.current = true;
+      } else {
+        await updateParticipantRecord(finalized, uid);
+      }
       if (piiDirtyRef.current) {
         piiDirtyRef.current = false;
         await saveParticipantPiiAddress(finalized.id, finalized.pii_address, uid);
       }
-      await updateParticipantRecord(finalized, uid);
       showToast(
         targetStatus === 'completed'
           ? `Synced completed record ${finalized.pt_id} to Cloud Firestore`
           : `Saved draft ${finalized.pt_id}`
       );
       draftRef.current = null;
+      draftPersistedRef.current = false;
+      draftTouchedRef.current = false;
       setActiveDraft(null);
       setActiveTab('registry');
     } finally {
@@ -533,18 +556,36 @@ function BDControlApp() {
   };
 
   const handleDeleteRecord = (rec: ParticipantRecord) => {
+    if (!isAdmin && (!uid || rec.createdBy !== uid)) {
+      showToast('Only the Admin (PI) can delete records created by other team members.', 'error');
+      return;
+    }
     setConfirmDialog({
       title: `Delete ${rec.pt_id}?`,
       message:
         'This permanently removes this participant record from shared Cloud Firestore storage for all team members.',
       onConfirm: async () => {
-        await deleteParticipantRecord(rec.id);
+        const isActiveUnpersisted = activeDraft?.id === rec.id && !draftPersistedRef.current;
+        if (!isActiveUnpersisted) {
+          await deleteParticipantRecord(rec.id);
+        }
         if (activeDraft?.id === rec.id) {
+          if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+          }
+          dirtyRef.current = false;
+          piiDirtyRef.current = false;
+          draftPersistedRef.current = false;
+          draftTouchedRef.current = false;
           draftRef.current = null;
           setActiveDraft(null);
+          if (activeTab === 'interview') {
+            setActiveTab('registry');
+          }
         }
         setConfirmDialog(null);
-        showToast(`Deleted ${rec.pt_id} from Cloud Firestore.`);
+        showToast(`Deleted ${rec.pt_id}.`);
       },
     });
   };
@@ -561,11 +602,96 @@ function BDControlApp() {
           strobeLogs.map((l) => l.id)
         );
         draftRef.current = null;
+        draftPersistedRef.current = false;
+        draftTouchedRef.current = false;
         setActiveDraft(null);
         setConfirmDialog(null);
         showToast('Cleared all shared study data from Cloud Firestore.');
       },
     });
+  };
+
+  const requestLeaveInterview = (
+    targetTab: 'dashboard' | 'interview' | 'registry' | 'analytics' | 'sync'
+  ) => {
+    if (activeDraft && activeDraft.status === 'draft') {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      if (draftTouchedRef.current) {
+        setLeaveDraftModal({ targetTab });
+        return;
+      }
+      // Untouched draft (user only looked around without clicking/entering anything): leave quietly
+      dirtyRef.current = false;
+      piiDirtyRef.current = false;
+      draftRef.current = null;
+      draftPersistedRef.current = false;
+      draftTouchedRef.current = false;
+      setActiveDraft(null);
+      setActiveTab(targetTab);
+      return;
+    }
+    if (activeTab === 'interview') {
+      void flushDraftSave();
+    }
+    setActiveTab(targetTab);
+  };
+
+  const handleLeaveSaveAsDraft = async () => {
+    if (!leaveDraftModal || !activeDraft) return;
+    setLeavingBusy(true);
+    try {
+      if (!draftPersistedRef.current) {
+        dirtyRef.current = true;
+      }
+      await flushDraftSave();
+      const ptId = activeDraft.pt_id;
+      const nextTab = leaveDraftModal.targetTab;
+      draftRef.current = null;
+      draftPersistedRef.current = false;
+      draftTouchedRef.current = false;
+      setActiveDraft(null);
+      setLeaveDraftModal(null);
+      setActiveTab(nextTab);
+      showToast(`Saved ${ptId} in Incomplete Drafts.`);
+    } finally {
+      setLeavingBusy(false);
+    }
+  };
+
+  const handleLeaveDeleteDraft = async () => {
+    if (!leaveDraftModal || !activeDraft) return;
+    if (!isAdmin && (!uid || activeDraft.createdBy !== uid)) {
+      showToast('Only the Admin (PI) can delete records created by other team members.', 'error');
+      return;
+    }
+    setLeavingBusy(true);
+    try {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      const ptId = activeDraft.pt_id;
+      const recId = activeDraft.id;
+      const nextTab = leaveDraftModal.targetTab;
+      const wasPersisted = draftPersistedRef.current;
+      dirtyRef.current = false;
+      piiDirtyRef.current = false;
+      if (wasPersisted) {
+        await deleteParticipantRecord(recId);
+      }
+      draftRef.current = null;
+      draftPersistedRef.current = false;
+      draftTouchedRef.current = false;
+      setActiveDraft(null);
+      setLeaveDraftModal(null);
+      setActiveTab(nextTab);
+      showToast(`Deleted incomplete draft ${ptId}.`);
+    } finally {
+      setLeavingBusy(false);
+    }
   };
 
   const handleExportPatientExcel = async (rec: ParticipantRecord) => {
@@ -649,7 +775,9 @@ function BDControlApp() {
 
               {pendingRequestCount > 0 && (
                 <button
-                  onClick={() => setActiveTab('sync')}
+                  onClick={() =>
+                    activeTab === 'interview' ? requestLeaveInterview('sync') : setActiveTab('sync')
+                  }
                   className="px-3 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold flex items-center gap-1.5"
                 >
                   <Users className="w-3.5 h-3.5" /> {pendingRequestCount} pending
@@ -693,9 +821,13 @@ function BDControlApp() {
           <nav className="flex overflow-x-auto gap-1 -mb-px no-scrollbar">
             {(
               [
-                { id: 'dashboard', label: 'Operations & STROBE', icon: Activity },
+                { id: 'dashboard', label: 'Operations', icon: Activity },
                 { id: 'interview', label: activeDraft ? 'Resume Interview' : 'New Interview', icon: ClipboardList },
-                { id: 'registry', label: `Registry (${records.length})`, icon: Users },
+                {
+                  id: 'registry',
+                  label: `Registry (${records.filter((r) => r.status === 'completed').length})`,
+                  icon: Users,
+                },
                 { id: 'analytics', label: 'Analytics', icon: BarChart3 },
                 { id: 'sync', label: 'Team, Sync & SPSS/R', icon: Database },
               ] as const
@@ -708,8 +840,9 @@ function BDControlApp() {
                   onClick={() => {
                     if (tab.id === 'interview' && !activeDraft) {
                       void startNewInterview('main');
+                    } else if (activeTab === 'interview' && tab.id !== 'interview') {
+                      requestLeaveInterview(tab.id);
                     } else {
-                      if (activeTab === 'interview') void flushDraftSave();
                       setActiveTab(tab.id);
                     }
                   }}
@@ -732,11 +865,8 @@ function BDControlApp() {
         {activeTab === 'dashboard' && (
           <OperationsDashboard
             records={records}
-            strobeLogs={strobeLogs}
             sites={sites}
-            settings={settings}
-            onStartNew={(phase) => void startNewInterview(phase)}
-            onAddStrobe={(entry) => void addStrobeEntry(entry)}
+            onStartNew={() => void startNewInterview('main')}
             onLoadDemo={() => void handleLoadDemo()}
             onGoRegistry={() => setActiveTab('registry')}
           />
@@ -744,6 +874,7 @@ function BDControlApp() {
 
         {activeTab === 'interview' && activeDraft && (
           <InterviewWizard
+            key={activeDraft.id}
             draft={activeDraft}
             updateDraft={updateActiveDraft}
             step={wizardStep}
@@ -760,8 +891,15 @@ function BDControlApp() {
             onAddStrobe={(entry) => void addStrobeEntry(entry)}
             onFinish={(status) => void finishInterview(status)}
             onFlushSave={() => void flushDraftSave()}
-            onExit={() => setActiveTab('dashboard')}
+            onExit={() => requestLeaveInterview('dashboard')}
             onExportPatientExcel={handleExportPatientExcel}
+            onDiscardDraft={
+              isAdmin || (Boolean(uid) && activeDraft.createdBy === uid)
+                ? (rec) => {
+                    handleDeleteRecord(rec);
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -772,7 +910,7 @@ function BDControlApp() {
             currentUid={uid || ''}
             isAdmin={isAdmin}
             onEdit={(rec) => void openExistingInterview(rec)}
-            onStartNew={(phase) => void startNewInterview(phase)}
+            onStartNew={() => void startNewInterview('main')}
             onDelete={handleDeleteRecord}
             onExportPatientExcel={handleExportPatientExcel}
             onExportCohortExcel={handleExportCohortExcel}
@@ -852,6 +990,49 @@ function BDControlApp() {
         >
           <CheckCircle2 className="w-4 h-4 text-teal-400 shrink-0" />
           <span>{toast.msg}</span>
+        </div>
+      )}
+
+      {/* LEAVE INCOMPLETE INTERVIEW MODAL (SAVE AS DRAFT vs DELETE) */}
+      {leaveDraftModal && activeDraft && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-200 space-y-4">
+            <h3 className="text-base font-bold text-slate-900">
+              Leave Incomplete Interview ({activeDraft.pt_id})?
+            </h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              This interview hasn&apos;t been completed yet. Would you like to save it in{' '}
+              <strong className="text-slate-800">Incomplete Drafts</strong> to finish later, or delete it now?
+            </p>
+            <div className="flex flex-col sm:flex-row justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={leavingBusy}
+                onClick={() => setLeaveDraftModal(null)}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 disabled:opacity-50"
+              >
+                Continue Interview
+              </button>
+              {(isAdmin || (Boolean(uid) && activeDraft.createdBy === uid)) && (
+                <button
+                  type="button"
+                  disabled={leavingBusy}
+                  onClick={() => void handleLeaveDeleteDraft()}
+                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  {leavingBusy ? 'Deleting...' : 'Delete Draft'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={leavingBusy}
+                onClick={() => void handleLeaveSaveAsDraft()}
+                className="px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {leavingBusy ? 'Saving...' : 'Save as Incomplete Draft'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

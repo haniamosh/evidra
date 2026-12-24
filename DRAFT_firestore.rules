@@ -414,7 +414,7 @@ service cloud.firestore {
         );
       allow delete: if isVerified() && isValidId(participantId) && (
         isAdmin() ||
-        (isApprovedMember() && existing().status == 'draft' && existing().createdBy == request.auth.uid)
+        (isApprovedMember() && existing().createdBy == request.auth.uid)
       );
 
       // 6. PII-Isolated Street Address Subcollection (Master Gate + Owner/Admin Only)
@@ -461,8 +461,7 @@ service cloud.firestore {
             isAdmin() ||
             (
               isApprovedMember() &&
-              get(/databases/$(database)/documents/participants/$(participantId)).data.createdBy == request.auth.uid &&
-              get(/databases/$(database)/documents/participants/$(participantId)).data.status == 'draft'
+              get(/databases/$(database)/documents/participants/$(participantId)).data.createdBy == request.auth.uid
             )
           );
       }

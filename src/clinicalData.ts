@@ -7,6 +7,22 @@ import type { ParticipantRecord, SiteConfig, StrobeLog, StudyPhase } from './typ
 export const STUDY_ID = 'bd-control-jordan';
 export const BOOTSTRAP_PI_EMAIL = 'noobyesnoob@gmail.com';
 export const DEFAULT_STUDY_TITLE = 'Degree of Control in Bipolar Patients';
+export const TARGET_SAMPLE_SIZE = 200;
+
+export const MAIN_INTERVIEWERS = [
+  'Dr Tala Darabkeh',
+  'Dr Mohammad Hanaktah',
+  'Hani Al-Emoush',
+  'Ali Hwarat',
+  'Rawan Wraikat',
+] as const;
+
+export const LEGACY_DEMO_INTERVIEWERS = [
+  'Dr. Tariq Al-Masri',
+  'Lina Haddad',
+  'Omar Al-Zoubi',
+  'Rana Khoury',
+] as const;
 
 export const DEFAULT_SITES: SiteConfig[] = [
   { code: 'JUH', name: 'Jordan University Hospital (JUH)', nameAr: 'مستشفى الجامعة الأردنية', prefix: 'JUH', builtIn: true },
@@ -311,12 +327,12 @@ export const STROBE_OUTCOMES = [
 
 export function generateNextId(
   siteCode: string,
-  phase: StudyPhase,
+  _phase: StudyPhase,
   sites: SiteConfig[],
   existingRecords: ParticipantRecord[]
 ): string {
   const siteObj = sites.find((s) => s.code === siteCode) || sites[0];
-  const prefix = (phase === 'pilot' ? 'PILOT' : siteObj?.prefix || siteCode || 'SITE')
+  const prefix = (siteObj?.prefix || siteCode || 'SITE')
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '');
   let maxNum = 0;
@@ -606,6 +622,150 @@ export function calcMedianIQR(arr: number[]) {
   return { median: pct(0.5), q1: pct(0.25), q3: pct(0.75) };
 }
 
+export interface PotentialDuplicate {
+  record: ParticipantRecord;
+  level: 'high' | 'moderate';
+  score: number;
+  matchedFields: string[];
+}
+
+export function findPotentialDuplicates(
+  target: ParticipantRecord,
+  existingRecords: ParticipantRecord[]
+): PotentialDuplicate[] {
+  const num = (v: unknown): number | null => {
+    if (v === '' || v === null || v === undefined) return null;
+    const n = parseFloat(String(v));
+    return Number.isNaN(n) ? null : n;
+  };
+  const norm = (v: unknown): string => String(v ?? '').trim().toLowerCase();
+
+  const tSex = norm(target.sex);
+  const tAge = num(target.age);
+
+  // Require at least Sex + Age before running duplicate detection to prevent noise
+  if (!tSex || tAge === null) return [];
+
+  const tCity = norm(target.city);
+  const tSite = norm(target.site_code);
+  const tMarital = norm(target.marital_status);
+  const tEdu = norm(target.education);
+  const tBdType = norm(target.bd_type);
+  const tSymAge = num(target.age_first_symptoms);
+  const tDiagAge = num(target.age_diagnosis);
+  const tTxAge = num(target.age_first_tx);
+
+  const matches: PotentialDuplicate[] = [];
+
+  for (const r of existingRecords) {
+    if (r.id === target.id) continue;
+
+    const rSex = norm(r.sex);
+    const rAge = num(r.age);
+    if (!rSex || rAge === null) continue;
+    if (rSex !== tSex) continue;
+
+    const ageDiff = Math.abs(tAge - rAge);
+    if (ageDiff > 1) continue;
+
+    let score = 20; // Exact sex match
+    const matchedFields: string[] = [tSex === '1' ? 'Male' : 'Female'];
+    let extraSignals = 0;
+    let timelineMatched = false;
+
+    if (ageDiff === 0) {
+      score += 25;
+      matchedFields.push(`Age ${tAge}`);
+    } else {
+      score += 10;
+      matchedFields.push(`Age ~${rAge}`);
+    }
+
+    const rCity = norm(r.city);
+    if (tCity && rCity && tCity === rCity) {
+      score += 15;
+      extraSignals++;
+      matchedFields.push(`City: ${r.city}`);
+    }
+
+    const rSite = norm(r.site_code);
+    if (tSite && rSite && tSite === rSite) {
+      score += 10;
+      extraSignals++;
+      matchedFields.push(`Site: ${r.site_code}`);
+    }
+
+    const rMarital = norm(r.marital_status);
+    if (tMarital && rMarital && tMarital === rMarital) {
+      score += 10;
+      extraSignals++;
+      matchedFields.push('Same Marital Status');
+    }
+
+    const rEdu = norm(r.education);
+    if (tEdu && rEdu && tEdu === rEdu) {
+      score += 5;
+      extraSignals++;
+      matchedFields.push('Same Education');
+    }
+
+    const rBdType = norm(r.bd_type);
+    if (tBdType && rBdType && tBdType === rBdType) {
+      score += 15;
+      extraSignals++;
+      matchedFields.push(tBdType === '1' ? 'BD I' : tBdType === '2' ? 'BD II' : 'BD Unspecified');
+    }
+
+    const rSymAge = num(r.age_first_symptoms);
+    if (tSymAge !== null && rSymAge !== null && Math.abs(tSymAge - rSymAge) <= 1) {
+      score += 20;
+      extraSignals++;
+      timelineMatched = true;
+      matchedFields.push(`1st Symptoms ~${rSymAge}y`);
+    }
+
+    const rDiagAge = num(r.age_diagnosis);
+    if (tDiagAge !== null && rDiagAge !== null && Math.abs(tDiagAge - rDiagAge) <= 1) {
+      score += 25;
+      extraSignals++;
+      timelineMatched = true;
+      matchedFields.push(`Diag. Age ~${rDiagAge}y`);
+    }
+
+    const rTxAge = num(r.age_first_tx);
+    if (tTxAge !== null && rTxAge !== null && Math.abs(tTxAge - rTxAge) <= 1) {
+      score += 15;
+      extraSignals++;
+      timelineMatched = true;
+      matchedFields.push(`1st Tx ~${rTxAge}y`);
+    }
+
+    // Thresholds tuned for hospital cohorts:
+    // - Moderate: exact age + at least 2 extra signals (score >= 65), OR ±1y age + timeline match (score >= 70)
+    // - High: score >= 85 with exact age + timeline match, OR score >= 85 with 4+ matching signals
+    const isHigh =
+      (ageDiff === 0 && timelineMatched && score >= 80) ||
+      (ageDiff === 0 && extraSignals >= 4 && score >= 85) ||
+      (timelineMatched && extraSignals >= 4 && score >= 85);
+
+    const isModerate =
+      !isHigh &&
+      ((ageDiff === 0 && extraSignals >= 2 && score >= 65) ||
+        (ageDiff === 1 && timelineMatched && extraSignals >= 3 && score >= 70));
+
+    if (isHigh || isModerate) {
+      matches.push({
+        record: r,
+        level: isHigh ? 'high' : 'moderate',
+        score,
+        matchedFields,
+      });
+    }
+  }
+
+  return matches.sort((a, b) => b.score - a.score);
+}
+
 // ============================================================================
 // 3. DEMO DATASET GENERATOR (25 REALISTIC JORDAN CLINICAL RECORDS + STROBE)
 // ============================================================================
@@ -615,7 +775,7 @@ export function generateDemoDataset(
   existingRecords: ParticipantRecord[],
   creatorUid: string
 ): { records: ParticipantRecord[]; strobeLogs: StrobeLog[] } {
-  const interviewers = ['Dr. Tariq Al-Masri', 'Lina Haddad', 'Omar Al-Zoubi', 'Rana Khoury'];
+  const interviewers = [...MAIN_INTERVIEWERS];
   const cities = ['Amman', 'Irbid', 'Zarqa', 'Al-Salt', 'Madaba', 'Karak'];
   const medsPool = [
     ['Lithium', 'Quetiapine'],
@@ -629,9 +789,8 @@ export function generateDemoDataset(
   const seedTag = Date.now().toString(36);
 
   for (let i = 0; i < 25; i++) {
-    const isPilot = i >= 20;
     const site = i % 2 === 0 ? 'JUH' : 'MOH';
-    const phase: StudyPhase = isPilot ? 'pilot' : 'main';
+    const phase: StudyPhase = 'main';
     const rec = createEmptyRecord(
       site,
       phase,
@@ -811,7 +970,6 @@ export function buildNumericRow(r: ParticipantRecord, sites: SiteConfig[], cgiCu
 
   return {
     pt_id: r.pt_id,
-    study_phase: r.study_phase === 'pilot' ? 2 : 1,
     site_code: siteIdx,
     sex: miss(r.sex),
     age: miss(r.age),
@@ -906,7 +1064,6 @@ MISSING VALUES ALL (-99, -88).
 
 VARIABLE LABELS
   pt_id 'De-identified Participant ID'
-  study_phase 'Study Phase (Main vs Pilot)'
   site_code 'Participating Psychiatric Clinic'
   sex 'Participant Sex'
   age 'Age in Years'
@@ -923,7 +1080,6 @@ VARIABLE LABELS
   qolbd_mean 'QoL.BD 12-Domain Core Mean (1-5)'.
 
 VALUE LABELS
-  study_phase 1 'Main Study' 2 'Pilot Phase' /
   site_code
 ${siteLabels} /
   sex 1 'Male' 2 'Female' /
@@ -938,7 +1094,7 @@ export function generateRScript(): string {
   return `# Degree of Control in Bipolar Patients (BD-Control Jordan) - R Starter Import & Analysis Script
 library(tidyverse)
 
-df <- read_csv("BD_Control_Jordan_SPSS_R_Coded_main.csv", na = c("-99", "-88", ""))
+df <- read_csv("BD_Control_Jordan_SPSS_R_Coded.csv", na = c("-99", "-88", ""))
 
 df <- df %>%
   mutate(

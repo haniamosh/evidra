@@ -19,7 +19,6 @@ interface AnalyticsViewProps {
 }
 
 export function AnalyticsView({ records, sites, cgiCutoff, onLoadDemo }: AnalyticsViewProps) {
-  const [phaseFilter, setPhaseFilter] = useState('main');
   const [siteFilter, setSiteFilter] = useState('all');
   const [qolChartMode, setQolChartMode] = useState<'radar' | 'bar'>('radar');
   const [compareControl, setCompareControl] = useState(true);
@@ -27,11 +26,10 @@ export function AnalyticsView({ records, sites, cgiCutoff, onLoadDemo }: Analyti
   const cohort = useMemo(() => {
     return records.filter((r) => {
       if (r.status !== 'completed') return false;
-      if (phaseFilter !== 'all' && r.study_phase !== phaseFilter) return false;
       if (siteFilter !== 'all' && r.site_code !== siteFilter) return false;
       return true;
     });
-  }, [records, phaseFilter, siteFilter]);
+  }, [records, siteFilter]);
 
   const stats = useMemo(() => {
     const n = cohort.length;
@@ -135,15 +133,6 @@ export function AnalyticsView({ records, sites, cgiCutoff, onLoadDemo }: Analyti
           <span className="text-sm font-bold text-slate-800">Cohort Filter (n = {stats.n})</span>
         </div>
         <div className="flex flex-wrap gap-2">
-          <select
-            value={phaseFilter}
-            onChange={(e) => setPhaseFilter(e.target.value)}
-            className="h-10 px-3 rounded-xl border border-slate-200 text-xs font-semibold"
-          >
-            <option value="main">Main Study Only</option>
-            <option value="pilot">Pilot Phase Only</option>
-            <option value="all">All Phases Combined</option>
-          </select>
           <select
             value={siteFilter}
             onChange={(e) => setSiteFilter(e.target.value)}

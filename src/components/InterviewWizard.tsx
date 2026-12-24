@@ -1,9 +1,9 @@
 import React, { useState, useMemo } from 'react';
 import {
   Activity, AlertTriangle, Brain, Briefcase, Check, CheckCircle2,
-  ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock,
+  ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, Eye,
   FileSpreadsheet, FileText, Heart, HeartPulse, Layers, ListChecks, Lock, Plus,
-  RefreshCw, Save, ShieldCheck, Stethoscope, User, Users,
+  RefreshCw, Save, ShieldCheck, Stethoscope, Trash2, User, Users, X,
 } from 'lucide-react';
 import {
   CGI_CHG_ANCHORS,
@@ -14,8 +14,10 @@ import {
   computeQoLBD,
   CORE_COMORBIDITIES,
   EXTENDED_COMORBIDITY_GROUPS,
+  findPotentialDuplicates,
   generateNextId,
   JORDAN_CITIES,
+  MAIN_INTERVIEWERS,
   MEDICATION_OPTIONS,
   MMAS8_ITEMS,
   MMAS8_Q8_OPTS,
@@ -23,7 +25,7 @@ import {
   REGIONS,
   SIDE_EFFECT_TAGS,
 } from '../clinicalData';
-import type { LangMode, ParticipantRecord, SiteConfig, StudyPhase } from '../types';
+import type { LangMode, ParticipantRecord, SiteConfig } from '../types';
 import {
   ChoiceGrid,
   ConditionalCallout,
@@ -62,6 +64,7 @@ interface InterviewWizardProps {
   onFlushSave: () => void;
   onExit: () => void;
   onExportPatientExcel: (rec: ParticipantRecord) => Promise<void>;
+  onDiscardDraft?: (rec: ParticipantRecord) => void;
 }
 
 export function InterviewWizard({
@@ -83,12 +86,15 @@ export function InterviewWizard({
   onFlushSave,
   onExit,
   onExportPatientExcel,
+  onDiscardDraft,
 }: InterviewWizardProps) {
   const [openComorbGroup, setOpenComorbGroup] = useState<string | null>('neuro');
   const [exportingExcel, setExportingExcel] = useState(false);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [activeQolDomainIdx, setActiveQolDomainIdx] = useState(0);
   const [showAllQolDomains, setShowAllQolDomains] = useState(false);
+  const [dismissedDupIds, setDismissedDupIds] = useState<string[]>([]);
+  const [expandedDupId, setExpandedDupId] = useState<string | null>(null);
 
   const safeUpdate = (patch: Partial<ParticipantRecord>) => {
     if (readOnly) return;
@@ -100,6 +106,18 @@ export function InterviewWizard({
       (r) => r.id !== draft.id && (r.pt_id || '').toLowerCase() === (draft.pt_id || '').toLowerCase()
     );
   }, [existingRecords, draft.id, draft.pt_id]);
+
+  const potentialDuplicates = useMemo(
+    () => findPotentialDuplicates(draft, existingRecords),
+    [draft, existingRecords]
+  );
+
+  const activeDuplicates = useMemo(
+    () => potentialDuplicates.filter((d) => !dismissedDupIds.includes(d.record.id)),
+    [potentialDuplicates, dismissedDupIds]
+  );
+
+  const hasHighDuplicate = activeDuplicates.some((d) => d.level === 'high');
 
   const gatePassed =
     draft.inc_age18 &&
@@ -148,15 +166,15 @@ export function InterviewWizard({
     return Math.round((done / WIZARD_STEPS.length) * 100);
   }, [stepStatus]);
 
-  const handlePhaseOrSiteChange = (newPhase: StudyPhase, newSite: string) => {
+  const handleSiteChange = (newSite: string) => {
     if (readOnly) return;
     const nextId = generateNextId(
       newSite,
-      newPhase,
+      'main',
       sites,
       existingRecords.filter((r) => r.id !== draft.id)
     );
-    safeUpdate({ study_phase: newPhase, site_code: newSite, pt_id: nextId });
+    safeUpdate({ study_phase: 'main', site_code: newSite, pt_id: nextId });
   };
 
   const activeQolDomains = useMemo(() => {
@@ -235,7 +253,7 @@ export function InterviewWizard({
                   </div>
                 )}
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div dir="ltr" className="flex items-center gap-1.5 shrink-0">
                 {[1, 2, 3, 4, 5].map((score) => {
                   const active = Number(draft.qol_items?.[it.id]) === score;
                   return (
@@ -356,6 +374,21 @@ export function InterviewWizard({
                 );
               })}
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileRailOpen(false);
+                if (!readOnly && draft.status !== 'draft') onFlushSave();
+                onExit();
+              }}
+              className="w-full py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition"
+            >
+              {readOnly
+                ? 'Back to Dashboard'
+                : draft.status === 'draft'
+                ? 'Exit Interview'
+                : 'Save & Exit'}
+            </button>
           </div>
         )}
       </div>
@@ -367,14 +400,8 @@ export function InterviewWizard({
           <div className="p-4 bg-slate-50/80 border-b border-slate-200 space-y-3">
             <div className="flex items-center justify-between">
               <span className="text-base font-bold text-slate-900">{draft.pt_id}</span>
-              <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                  draft.study_phase === 'pilot'
-                    ? 'bg-indigo-100 text-indigo-800'
-                    : 'bg-teal-100 text-teal-800'
-                }`}
-              >
-                {draft.study_phase}
+              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase bg-teal-100 text-teal-800">
+                {draft.site_code}
               </span>
             </div>
             <div className="text-xs text-slate-500 flex items-center justify-between">
@@ -454,6 +481,21 @@ export function InterviewWizard({
             })}
           </nav>
 
+          {activeDuplicates.length > 0 && (
+            <div
+              className={`mx-3 mb-2 p-2.5 rounded-xl border text-[11px] font-semibold flex items-center gap-2 ${
+                hasHighDuplicate
+                  ? 'bg-rose-50 border-rose-200 text-rose-800'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+              }`}
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                {activeDuplicates.length} possible duplicate{activeDuplicates.length > 1 ? 's' : ''} detected
+              </span>
+            </div>
+          )}
+
           <div className="p-3 border-t border-slate-100 bg-slate-50/50 space-y-2">
             <button
               type="button"
@@ -474,18 +516,173 @@ export function InterviewWizard({
             <button
               type="button"
               onClick={() => {
-                if (!readOnly) onFlushSave();
+                if (draft.status === 'completed' && !readOnly) onFlushSave();
                 onExit();
               }}
               className="w-full py-2.5 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
             >
-              <Save className="w-3.5 h-3.5" /> {readOnly ? 'Back to Dashboard' : 'Save Draft & Exit'}
+              <Save className="w-3.5 h-3.5" />{' '}
+              {readOnly
+                ? 'Back to Dashboard'
+                : draft.status === 'draft'
+                ? 'Exit Interview'
+                : 'Save & Exit'}
             </button>
           </div>
         </aside>
 
         {/* RIGHT FOCUSED SINGLE-COLUMN FORM CANVAS */}
         <div className="flex-1 w-full max-w-3xl space-y-5">
+          {/* LIVE SMART DUPLICATE DETECTOR ALERT */}
+          {step >= 1 && activeDuplicates.length > 0 && (
+            <div
+              className={`rounded-2xl border p-4 shadow-xs space-y-3 ${
+                hasHighDuplicate
+                  ? 'bg-rose-50/90 border-rose-300 text-rose-950'
+                  : 'bg-amber-50/90 border-amber-300 text-amber-950'
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle
+                    className={`w-5 h-5 shrink-0 mt-0.5 ${
+                      hasHighDuplicate ? 'text-rose-600' : 'text-amber-600'
+                    }`}
+                  />
+                  <div>
+                    <div className="text-sm font-bold flex flex-wrap items-center gap-2">
+                      <span>
+                        {hasHighDuplicate
+                          ? 'High Duplicate Risk Detected'
+                          : 'Possible Duplicate Patient Detected'}
+                      </span>
+                      <span
+                        dir="rtl"
+                        className="text-xs font-semibold opacity-80"
+                      >
+                        تنبيه: احتمال تكرار مريض مسجّل مسبقاً
+                      </span>
+                    </div>
+                    <p className="text-xs mt-0.5 opacity-90">
+                      This patient matches {activeDuplicates.length} existing record
+                      {activeDuplicates.length > 1 ? 's' : ''} already entered by your research team. Verify before continuing to avoid interviewing the same patient twice.
+                    </p>
+                  </div>
+                </div>
+                {!readOnly && draft.status === 'draft' && onDiscardDraft && (
+                  <button
+                    type="button"
+                    onClick={() => onDiscardDraft(draft)}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Discard This Draft
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                {activeDuplicates.slice(0, 3).map((dup) => {
+                  const r = dup.record;
+                  const isExpanded = expandedDupId === r.id;
+                  const cgiMatch = computeCGIBP(r, cgiCutoff);
+                  return (
+                    <div
+                      key={r.id}
+                      className="rounded-xl bg-white border border-slate-200/90 p-3 space-y-2 text-slate-800"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-slate-900">{r.pt_id}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              dup.level === 'high'
+                                ? 'bg-rose-100 text-rose-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {dup.level === 'high' ? 'High Match' : 'Possible Match'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              r.status === 'completed'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'bg-amber-50 text-amber-700'
+                            }`}
+                          >
+                            {r.status === 'completed' ? 'Completed' : 'In-Progress Draft'}
+                          </span>
+                          <span className="text-xs text-slate-500">
+                            by <strong className="text-slate-700">{r.interviewer || 'Team member'}</strong> •{' '}
+                            {r.site_code} • {r.interview_date || '—'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedDupId(isExpanded ? null : r.id)}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold flex items-center gap-1"
+                          >
+                            <Eye className="w-3 h-3" /> {isExpanded ? 'Hide Details' : 'Compare'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDismissedDupIds((prev) => [...prev, r.id])}
+                            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-[11px] font-semibold flex items-center gap-1"
+                            title="Dismiss warning if this is a different person"
+                          >
+                            <X className="w-3 h-3" /> Not Same Person
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {dup.matchedFields.map((field) => (
+                          <span
+                            key={field}
+                            className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-medium"
+                          >
+                            {field}
+                          </span>
+                        ))}
+                      </div>
+
+                      {isExpanded && (
+                        <div className="pt-2 mt-1 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                          <div>
+                            <span className="text-slate-400 block">Sex / Age</span>
+                            <span className="font-semibold text-slate-800">
+                              {String(r.sex) === '1' ? 'Male' : String(r.sex) === '2' ? 'Female' : '—'}, {r.age || '—'} yrs
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">City / Site</span>
+                            <span className="font-semibold text-slate-800">
+                              {r.city || '—'} ({r.site_code})
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">BD Subtype / Diag. Age</span>
+                            <span className="font-semibold text-slate-800">
+                              {String(r.bd_type) === '1' ? 'BD I' : String(r.bd_type) === '2' ? 'BD II' : '—'}
+                              {r.age_diagnosis ? ` @ ${r.age_diagnosis}y` : ''}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Medications / Control</span>
+                            <span className="font-semibold text-slate-800">
+                              {r.meds_list?.length ? r.meds_list.slice(0, 2).join(', ') : cgiMatch.controlCatLabel}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* STEP 0: ELIGIBILITY & CONSENT */}
           {step === 0 && (
             <>
@@ -658,24 +855,10 @@ export function InterviewWizard({
             <>
               <SubSectionCard
                 title="Session Details"
-                subtitle="Study phase, site assignment, participant ID, and interview timestamp."
+                subtitle="Site assignment, participant ID, interviewer, and interview timestamp."
                 icon={ClipboardList}
               >
                 <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="text-xs font-semibold text-slate-600 block mb-1.5">Study Phase</label>
-                    <select
-                      disabled={readOnly}
-                      value={draft.study_phase}
-                      onChange={(e) =>
-                        handlePhaseOrSiteChange(e.target.value as StudyPhase, draft.site_code)
-                      }
-                      className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-medium disabled:bg-slate-50"
-                    >
-                      <option value="main">Main Study (n=448)</option>
-                      <option value="pilot">Pilot Phase (n=20)</option>
-                    </select>
-                  </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-600 block mb-1.5">
                       Primary Hospital / Site
@@ -683,7 +866,7 @@ export function InterviewWizard({
                     <select
                       disabled={readOnly}
                       value={draft.site_code}
-                      onChange={(e) => handlePhaseOrSiteChange(draft.study_phase, e.target.value)}
+                      onChange={(e) => handleSiteChange(e.target.value)}
                       className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-medium disabled:bg-slate-50"
                     >
                       {sites.map((s) => (
@@ -715,19 +898,34 @@ export function InterviewWizard({
                       <p className="text-xs text-rose-600 mt-1">Duplicate Participant ID detected!</p>
                     )}
                   </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <label className="text-xs font-semibold text-slate-600 block mb-1.5">
                       Interviewer Name
                     </label>
-                    <input
-                      type="text"
+                    <select
                       disabled={readOnly}
-                      maxLength={100}
-                      value={draft.interviewer}
+                      value={
+                        (MAIN_INTERVIEWERS as readonly string[]).includes(draft.interviewer)
+                          ? draft.interviewer
+                          : ''
+                      }
                       onChange={(e) => safeUpdate({ interviewer: e.target.value })}
-                      placeholder="Data collector name"
-                      className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm disabled:bg-slate-50"
-                    />
+                      className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-white text-sm font-medium disabled:bg-slate-50"
+                    >
+                      <option value="">Select interviewer...</option>
+                      {MAIN_INTERVIEWERS.map((name) => (
+                        <option key={name} value={name}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                    {readOnly &&
+                      draft.interviewer &&
+                      !(MAIN_INTERVIEWERS as readonly string[]).includes(draft.interviewer) && (
+                        <p className="text-xs text-slate-500 mt-1">
+                          Recorded interviewer: {draft.interviewer}
+                        </p>
+                      )}
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-600 block mb-1.5">
@@ -1800,11 +1998,11 @@ export function InterviewWizard({
                   value={draft.family_support}
                   onChange={(v) => safeUpdate({ family_support: v })}
                   options={[
-                    { val: 5, en: '5 - Strongly Agree', ar: 'أوافق بشدة' },
-                    { val: 4, en: '4 - Agree', ar: 'أوافق' },
-                    { val: 3, en: '3 - Neutral', ar: 'محايد' },
-                    { val: 2, en: '2 - Disagree', ar: 'لا أوافق' },
-                    { val: 1, en: '1 - Strongly Disagree', ar: 'لا أوافق بشدة' },
+                    { val: 5, en: '5 - Strongly Agree', ar: '5 - أوافق بشدة' },
+                    { val: 4, en: '4 - Agree', ar: '4 - أوافق' },
+                    { val: 3, en: '3 - Neutral', ar: '3 - محايد' },
+                    { val: 2, en: '2 - Disagree', ar: '2 - لا أوافق' },
+                    { val: 1, en: '1 - Strongly Disagree', ar: '1 - لا أوافق بشدة' },
                   ]}
                 />
               </QuestionRow>
@@ -1898,7 +2096,7 @@ export function InterviewWizard({
                       langMode={langMode}
                       required={scale.req}
                     >
-                      <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+                      <div dir="ltr" className="grid grid-cols-7 gap-1.5 sm:gap-2">
                         {CGI_SEV_ANCHORS.map((a) => {
                           const active = String(draft[scale.key]) === String(a.score);
                           return (
@@ -1955,7 +2153,7 @@ export function InterviewWizard({
                   ar="التغيير مقارنة بالمرحلة السابقة — بشكل عام"
                   langMode={langMode}
                 >
-                  <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
+                  <div dir="ltr" className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                     {CGI_CHG_ANCHORS.map((a) => {
                       const active = String(draft.cgi_overall_chg) === String(a.score);
                       return (

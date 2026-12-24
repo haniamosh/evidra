@@ -26,6 +26,7 @@ import {
   generateNextId,
   generateRScript,
   generateSPSSSyntax,
+  MAIN_INTERVIEWERS,
 } from '../clinicalData';
 import type {
   MemberRole,
@@ -89,14 +90,17 @@ export function SyncExportView({
   onExportCohortExcel,
   showToast,
 }: SyncExportViewProps) {
-  const [exportPhase, setExportPhase] = useState<'main' | 'pilot' | 'all'>('main');
   const [exportingExcel, setExportingExcel] = useState(false);
   const [showSyntaxModal, setShowSyntaxModal] = useState(false);
   const [newSiteName, setNewSiteName] = useState('');
   const [newSitePrefix, setNewSitePrefix] = useState('');
 
   // Personal preferences local form state
-  const [interviewerDraft, setInterviewerDraft] = useState(settings.defaultInterviewer);
+  const [interviewerDraft, setInterviewerDraft] = useState(
+    (MAIN_INTERVIEWERS as readonly string[]).includes(settings.defaultInterviewer)
+      ? settings.defaultInterviewer
+      : ''
+  );
   const [siteDraft, setSiteDraft] = useState(settings.defaultSite);
   const [savingPrefs, setSavingPrefs] = useState(false);
 
@@ -114,13 +118,8 @@ export function SyncExportView({
   } | null>(null);
 
   const exportTargetRecords = useMemo(() => {
-    return records.filter((r) => {
-      if (r.status !== 'completed') return false;
-      if (exportPhase === 'main') return r.study_phase === 'main';
-      if (exportPhase === 'pilot') return r.study_phase === 'pilot';
-      return true;
-    });
-  }, [records, exportPhase]);
+    return records.filter((r) => r.status === 'completed');
+  }, [records]);
 
   const handleExportJSON = () => {
     const payload = {
@@ -200,7 +199,7 @@ export function SyncExportView({
   };
 
   const handleExportCodedCSV = () => {
-    if (!exportTargetRecords.length) return showToast('No completed records in selected phase.', 'error');
+    if (!exportTargetRecords.length) return showToast('No completed records available to export.', 'error');
     const rows = exportTargetRecords.map((r) => buildNumericRow(r, sites, settings.cgiCutoff));
     const headers = Object.keys(rows[0]) as Array<keyof (typeof rows)[0]>;
     const csv = [
@@ -209,15 +208,15 @@ export function SyncExportView({
     ].join('\n');
     downloadFile(
       csv,
-      `BD_Control_Jordan_SPSS_R_Coded_${exportPhase}_${new Date().toISOString().slice(0, 10)}.csv`
+      `BD_Control_Jordan_SPSS_R_Coded_${new Date().toISOString().slice(0, 10)}.csv`
     );
     showToast(`Exported ${rows.length} de-identified records for SPSS v29 / R.`);
   };
 
   const handleExportLabeledCSV = () => {
-    if (!exportTargetRecords.length) return showToast('No completed records in selected phase.', 'error');
+    if (!exportTargetRecords.length) return showToast('No completed records available to export.', 'error');
     const headers = [
-      'Participant_ID', 'Phase', 'Site', 'Sex', 'Age', 'BD_Subtype',
+      'Participant_ID', 'Site', 'Sex', 'Age', 'BD_Subtype',
       'Diag_Delay_Months', 'CGI_BP_Overall', 'Control_Status',
       'MMAS8_Score', 'Adherence_Tier', 'QoLBD_Core_Total', 'QoLBD_Core_Mean',
     ];
@@ -228,7 +227,6 @@ export function SyncExportView({
       const q = computeQoLBD(r);
       return [
         r.pt_id,
-        r.study_phase,
         r.site_code,
         String(r.sex) === '1' ? 'Male' : String(r.sex) === '2' ? 'Female' : 'Missing',
         r.age || 'Missing',
@@ -246,7 +244,7 @@ export function SyncExportView({
     });
     downloadFile(
       [headers.join(','), ...lines].join('\n'),
-      `BD_Control_Jordan_Labeled_${exportPhase}_${new Date().toISOString().slice(0, 10)}.csv`
+      `BD_Control_Jordan_Labeled_${new Date().toISOString().slice(0, 10)}.csv`
     );
     showToast(`Exported ${exportTargetRecords.length} human-readable records.`);
   };
@@ -476,29 +474,10 @@ export function SyncExportView({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-          <span className="text-xs font-bold text-slate-700">Export Dataset Filter:</span>
-          {(
-            [
-              { id: 'main', label: 'Main Study Only (Default)' },
-              { id: 'pilot', label: 'Pilot Phase Only' },
-              { id: 'all', label: 'All Completed' },
-            ] as const
-          ).map((f) => (
-            <button
-              key={f.id}
-              onClick={() => setExportPhase(f.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
-                exportPhase === f.id
-                  ? 'bg-teal-700 text-white border-teal-700'
-                  : 'bg-white text-slate-700 border-slate-200'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-          <span className="text-xs text-slate-500 ml-auto font-medium">
-            {exportTargetRecords.length} completed records ready
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+          <span className="text-xs font-bold text-slate-700">Export Scope: All Completed Study Records</span>
+          <span className="text-xs text-slate-600 font-semibold">
+            {exportTargetRecords.length} completed record{exportTargetRecords.length === 1 ? '' : 's'} ready
           </span>
         </div>
 
@@ -618,13 +597,18 @@ export function SyncExportView({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label className="text-xs font-semibold text-slate-600">My Default Interviewer Name</label>
-            <input
-              type="text"
-              maxLength={100}
+            <select
               value={interviewerDraft}
               onChange={(e) => setInterviewerDraft(e.target.value)}
-              className="mt-1 w-full h-10 px-3 rounded-xl border border-slate-200 text-sm"
-            />
+              className="mt-1 w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+            >
+              <option value="">Select your name...</option>
+              {MAIN_INTERVIEWERS.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="text-xs font-semibold text-slate-600">My Default Primary Site</label>

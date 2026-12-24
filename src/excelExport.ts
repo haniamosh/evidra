@@ -15,6 +15,7 @@ import {
   QOLBD_DOMAINS,
   REGIONS,
   STROBE_OUTCOMES,
+  TARGET_SAMPLE_SIZE,
 } from './clinicalData';
 import type { ParticipantRecord, SiteConfig, StrobeLog, StudySettings } from './types';
 
@@ -387,7 +388,6 @@ export async function exportSinglePatientToExcel(
   // SECTION A: ADMINISTRATIVE & STUDY METADATA
   addSectionHeader('A. Administrative & Enrollment Metadata');
   addField('Participant ID', r.pt_id, `Database Doc ID: ${r.id}`);
-  addField('Study Phase', r.study_phase === 'pilot' ? 'Pilot Phase' : 'Main Study', `Code: ${r.study_phase === 'pilot' ? 2 : 1}`);
   addField('Participating Clinic / Site', getSiteName(r.site_code, sites), `Site Code: ${r.site_code}`);
   addField('Record Status', r.status === 'completed' ? 'Completed (Finalized)' : 'Draft (In Progress)', '');
   addField('Data Collector / Interviewer', safeText(r.interviewer) || 'Not recorded', '');
@@ -672,8 +672,6 @@ export async function exportCohortBackupToExcel(
   const exportTimestamp = new Date().toLocaleString();
   const completed = records.filter((r) => r.status === 'completed');
   const drafts = records.filter((r) => r.status !== 'completed');
-  const mainCompleted = completed.filter((r) => r.study_phase === 'main');
-  const pilotCompleted = completed.filter((r) => r.study_phase === 'pilot');
 
   const ratedCgi = completed.filter((r) => computeCGIBP(r, settings.cgiCutoff).controlBin !== null);
   const controlledCnt = ratedCgi.filter((r) => computeCGIBP(r, settings.cgiCutoff).controlBin === 1).length;
@@ -712,8 +710,7 @@ export async function exportCohortBackupToExcel(
     ['Study Name', settings.studyTitle, 'BD-Control Jordan Research Suite'],
     ['Backup Export Timestamp', exportTimestamp, 'Snapshot of Cloud Firestore records'],
     ['Total Patient Records Included', records.length, `${completed.length} Completed • ${drafts.length} Drafts`],
-    ['Main Study (Completed)', mainCompleted.length, 'Target N = 385'],
-    ['Pilot Phase (Completed)', pilotCompleted.length, 'Target N = 35'],
+    ['Completed Study Enrollment', completed.length, `Target N = ${TARGET_SAMPLE_SIZE} (${Math.round((completed.length / TARGET_SAMPLE_SIZE) * 100)}%)`],
     ['CGI-BP Binary Control Cutoff', `≤ ${settings.cgiCutoff}`, `Controlled rate among rated completed: ${controlPct} (${controlledCnt}/${ratedCgi.length})`],
     ['Mean MMAS-8 Score (Completed)', mmasStats.mean !== null ? `${mmasStats.mean} ± ${mmasStats.sd}` : 'N/A', 'Scale range 0–8'],
     ['Mean QoL.BD Core Score (Completed)', qolStats.mean !== null ? `${qolStats.mean} ± ${qolStats.sd}` : 'N/A', 'Scale range 1–5'],
@@ -730,23 +727,22 @@ export async function exportCohortBackupToExcel(
   });
 
   // Site Breakdown sub-table
-  const siteStartRow = 16;
+  const siteStartRow = 15;
   const siteHead = cover.getRow(siteStartRow);
   siteHead.getCell(1).value = 'Participating Clinic / Site';
   siteHead.getCell(2).value = 'Total Records (Completed / Draft)';
-  siteHead.getCell(3).value = 'Main Completed / Pilot Completed';
+  siteHead.getCell(3).value = 'Completed Share of Target';
   styleTableHeader(siteHead, COLORS.tealDark);
 
   sites.forEach((site, idx) => {
     const sRecs = records.filter((r) => r.site_code === site.code);
     const sComp = sRecs.filter((r) => r.status === 'completed');
     const sDraft = sRecs.length - sComp.length;
-    const sMain = sComp.filter((r) => r.study_phase === 'main').length;
-    const sPilot = sComp.filter((r) => r.study_phase === 'pilot').length;
+    const pctTarget = Math.round((sComp.length / TARGET_SAMPLE_SIZE) * 100);
     const row = cover.getRow(siteStartRow + 1 + idx);
     row.getCell(1).value = `${site.name} (${site.code})`;
     row.getCell(2).value = `${sRecs.length} (${sComp.length} completed, ${sDraft} draft)`;
-    row.getCell(3).value = `${sMain} Main / ${sPilot} Pilot`;
+    row.getCell(3).value = `${sComp.length} / ${TARGET_SAMPLE_SIZE} (${pctTarget}%)`;
     styleDataRow(row, idx % 2 === 1);
   });
 
@@ -789,7 +785,6 @@ export async function exportCohortBackupToExcel(
     [
       { header: 'Participant ID', width: 16 },
       { header: 'Status', width: 13 },
-      { header: 'Study Phase', width: 13 },
       { header: 'Site', width: 24 },
       { header: 'Interviewer / Collector', width: 22 },
       { header: 'Interview Date', width: 14 },
@@ -826,7 +821,6 @@ export async function exportCohortBackupToExcel(
       return [
         r.pt_id,
         r.status === 'completed' ? 'Completed' : 'Draft',
-        r.study_phase === 'pilot' ? 'Pilot' : 'Main Study',
         getSiteName(r.site_code, sites),
         safeText(r.interviewer),
         r.interview_date || '',
@@ -860,7 +854,6 @@ export async function exportCohortBackupToExcel(
     [
       { header: 'Participant ID', width: 16 },
       { header: 'Status', width: 12 },
-      { header: 'Phase', width: 12 },
       { header: 'Site', width: 10 },
       { header: 'Sex', width: 11 },
       { header: 'Age (yrs)', width: 11 },
@@ -885,7 +878,6 @@ export async function exportCohortBackupToExcel(
     records.map((r) => [
       r.pt_id,
       r.status === 'completed' ? 'Completed' : 'Draft',
-      r.study_phase === 'pilot' ? 'Pilot' : 'Main',
       r.site_code,
       mapCode(r.sex, SEX_MAP, ''),
       r.age ? Number(r.age) : '',

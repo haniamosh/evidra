@@ -64,7 +64,10 @@ export function QuestionRow({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             {num && (
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-bold tracking-tight">
+              <span
+                dir="ltr"
+                className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[11px] font-bold tracking-tight"
+              >
                 {num}
               </span>
             )}
@@ -186,11 +189,12 @@ export function ChoiceGrid({
               {active && <Check className="w-2.5 h-2.5 stroke-[3]" />}
             </span>
             <div className="flex-1 min-w-0">
-              {langMode !== 'ar' && (
+              {(langMode !== 'ar' || !ar) && (
                 <div
+                  dir="ltr"
                   className={`text-sm font-medium leading-tight ${
-                    active ? 'text-teal-950 font-semibold' : 'text-slate-800'
-                  }`}
+                    langMode === 'ar' && !ar ? 'font-semibold text-right' : ''
+                  } ${active ? 'text-teal-950 font-semibold' : 'text-slate-800'}`}
                 >
                   {en}
                 </div>
